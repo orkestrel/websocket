@@ -23,33 +23,23 @@ import {
 	WEBSOCKET_SURFACES,
 	WEBSOCKET_TRANSITION_STATES,
 	WEBSOCKET_VARIANTS,
-	appendMatrixConflict,
 	assertWebSocketState,
 	buildClosePayload,
 	buildCorpus,
 	buildHeadBytes,
 	buildInboundWire,
-	buildMatrixSubjects,
 	buildWebSocketScenarios,
-	cloneMatrix,
 	collectWebSocketCases,
 	createEchoServer,
 	createWebSocketScenarioContext,
 	driveWebSocketCase,
-	dropMatrixRow,
 	duplexPair,
 	encodeTestFrame,
 	flushSocket,
-	mapMatrixRow,
 	mapReadyStateToLabel,
 	randomBuffer,
 	readClientFrames,
 	readWebSocketMatrix,
-	replaceMatrixIdle,
-	replaceMatrixOwed,
-	replaceMatrixSilent,
-	replaceMatrixSpoken,
-	replaceMatrixTarget,
 	toFlatWebSocketSubject,
 } from './setupServer.js'
 import {
@@ -240,13 +230,7 @@ describe('websocket matrix helpers', () => {
 		expect(matrix.rows).toHaveLength(35)
 	})
 
-	it('builds Cartesian subjects, guard combinations, and subject populations', () => {
-		expect(buildMatrixSubjects({ a: [1, 2], b: ['x', 'y'] })).toEqual([
-			{ a: 1, b: 'x' },
-			{ a: 1, b: 'y' },
-			{ a: 2, b: 'x' },
-			{ a: 2, b: 'y' },
-		])
+	it('builds guard combinations and subject populations', () => {
 		expect(WEBSOCKET_SURFACES).toHaveLength(2)
 		expect(WEBSOCKET_STATES).toHaveLength(4)
 		expect(WEBSOCKET_EVENTS).toHaveLength(9)
@@ -341,38 +325,6 @@ describe('websocket matrix helpers', () => {
 			errorCode: 'none',
 		})
 		expect(cases).toHaveLength(392)
-	})
-
-	it('clones and mutates matrices without altering the source matrix', () => {
-		const matrix = readWebSocketMatrix()
-		const cloned = cloneMatrix(matrix, { question: 'Mutated question' })
-		const dropped = dropMatrixRow(matrix, 'websocket-1')
-		const mapped = mapMatrixRow(matrix, 'websocket-1', (row) => ({ ...row, why: 'Updated' }))
-		const conflicted = appendMatrixConflict(matrix, 'websocket-1', 'to', 'open')
-		const owed = replaceMatrixOwed(matrix, 'websocket-1', 'unit-a', 'refused')
-		const silent = replaceMatrixSilent(matrix, 'websocket-1', 'emitted')
-		const idle = replaceMatrixIdle(matrix, 'websocket-1', 'mode', 'unreachable')
-		const spoken = replaceMatrixSpoken(
-			matrix,
-			'websocket-1',
-			'Mentions timeout without checking it.',
-		)
-		const exited = replaceMatrixTarget(matrix, 'websocket-35', 'open')
-
-		expect(cloned.question).toBe('Mutated question')
-		expect(dropped.rows).toHaveLength(matrix.rows.length - 1)
-		expect(mapped.rows[0]?.why).toBe('Updated')
-		expect(conflicted.rows).toHaveLength(matrix.rows.length + 1)
-		expect(owed.rows[0]?.state).toBe('owed')
-		expect(owed.rows[0]?.unit).toBe('unit-a')
-		expect(owed.rows[0]?.today).toBe('refused')
-		expect(silent.rows[0]?.outcomes.some((outcome) => outcome.key === 'emitted')).toBe(false)
-		expect(idle.rows[0]?.checks.some((check) => check.value === 'unreachable')).toBe(true)
-		expect(spoken.rows[0]?.why).toContain('timeout')
-		expect(exited.rows.find((row) => row.id === 'websocket-35')?.outcomes[0]?.value).toBe('open')
-		expect(() => appendMatrixConflict(matrix, 'websocket-9999', 'to', 'open')).toThrow(
-			'Missing matrix row: websocket-9999',
-		)
 	})
 
 	it('creates scenario contexts, asserts state, and builds scenarios', async () => {

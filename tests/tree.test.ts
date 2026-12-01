@@ -1,7 +1,12 @@
 import {
+	appendMatrixConflict,
 	collectMatrixOwed,
+	dropMatrixRow,
 	executeScenarios,
 	renderMatrixOwed,
+	replaceMatrixOutcome,
+	replaceMatrixRow,
+	replaceMatrixWhy,
 	scanMatrix,
 	scanMatrixCases,
 	scanMatrixConflicts,
@@ -26,17 +31,10 @@ import {
 	WEBSOCKET_SURFACES,
 	WEBSOCKET_TRANSITION_STATES,
 	WEBSOCKET_VARIANTS,
-	appendMatrixConflict,
 	buildWebSocketScenarios,
 	collectWebSocketCases,
 	createWebSocketScenarioContext,
-	dropMatrixRow,
 	readWebSocketMatrix,
-	replaceMatrixIdle,
-	replaceMatrixOwed,
-	replaceMatrixSilent,
-	replaceMatrixSpoken,
-	replaceMatrixTarget,
 	toFlatWebSocketSubject,
 } from './setupServer.js'
 
@@ -178,7 +176,7 @@ describe('planted negative controls', () => {
 
 	it('catches a planted illegal terminal exit via scanMatrixTransitions', () => {
 		const matrix = readWebSocketMatrix()
-		const exiting = replaceMatrixTarget(matrix, 'websocket-35', 'open')
+		const exiting = replaceMatrixOutcome(matrix, 'websocket-35', 'to', 'open')
 
 		expect(
 			scanMatrixTransitions(exiting, {
@@ -210,7 +208,10 @@ describe('planted negative controls', () => {
 
 	it('catches an unanswered outcome key via scanMatrixSilent', () => {
 		const matrix = readWebSocketMatrix()
-		const silent = replaceMatrixSilent(matrix, 'websocket-10', 'emitted')
+		const silent = replaceMatrixRow(matrix, 'websocket-10', (row) => ({
+			...row,
+			outcomes: row.outcomes.filter((outcome) => outcome.key !== 'emitted'),
+		}))
 		const subjects = WEBSOCKET_SUBJECTS.map(toFlatWebSocketSubject)
 
 		expect(scanMatrixSilent(silent, subjects, 'emitted', 'today').length).toBeGreaterThan(0)
@@ -218,7 +219,13 @@ describe('planted negative controls', () => {
 
 	it('catches an unreached dead row via scanMatrixIdle', () => {
 		const matrix = readWebSocketMatrix()
-		const dead = replaceMatrixIdle(matrix, 'websocket-10', 'mode', 'unreachable')
+		const dead = replaceMatrixRow(matrix, 'websocket-10', (row) => ({
+			...row,
+			checks: [
+				...row.checks.filter((check) => check.field !== 'mode'),
+				{ field: 'mode', comparison: 'equals', value: 'unreachable' },
+			],
+		}))
 		const subjects = WEBSOCKET_SUBJECTS.map(toFlatWebSocketSubject)
 
 		expect(scanMatrixIdle(dead, subjects, 'today')).toHaveLength(1)
@@ -226,7 +233,7 @@ describe('planted negative controls', () => {
 
 	it('catches ungrounded prose via scanMatrixSpoken', () => {
 		const matrix = readWebSocketMatrix()
-		const ungrounded = replaceMatrixSpoken(
+		const ungrounded = replaceMatrixWhy(
 			matrix,
 			'websocket-10',
 			'Sending while open skips oversize without checking it.',
@@ -237,7 +244,14 @@ describe('planted negative controls', () => {
 
 	it('collects planted owed rows via collectMatrixOwed', () => {
 		const matrix = readWebSocketMatrix()
-		const owed = collectMatrixOwed([replaceMatrixOwed(matrix, 'websocket-10', 'next', 'open')])
+		const owed = collectMatrixOwed([
+			replaceMatrixRow(matrix, 'websocket-10', (row) => ({
+				...row,
+				state: 'owed',
+				unit: 'next',
+				today: 'open',
+			})),
+		])
 
 		expect(owed).toEqual([{ unit: 'next', ids: ['websocket-10'] }])
 		expect(renderMatrixOwed(owed)).toBe('owed next: 1 rows, websocket-10')

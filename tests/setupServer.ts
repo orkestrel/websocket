@@ -3,20 +3,19 @@
 // `tests/setup.ts` instead and reaches nothing under `node:*` or `@src/*`, so the
 // platform-WebSocket client side stays free of Node primitives.
 
-import type {
-	Matrix,
-	MatrixCase,
-	MatrixRow,
-	MatrixSubject,
-	MatrixValue,
-	StateScenario,
-} from '@orkestrel/test'
+import type { Matrix, MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
 import type { NodeWebSocketInterface, WebSocketFrame, WebSocketReadyState } from '@src/server'
 import type { LoopbackInterface } from '@orkestrel/test/server'
 import type { Socket } from 'node:net'
 import { createServer } from 'node:http'
 import { Duplex, PassThrough } from 'node:stream'
-import { captureError, filterMatrixDistinct, resolveRoot, waitForCondition } from '@orkestrel/test'
+import {
+	buildMatrixSubjects,
+	captureError,
+	filterMatrixDistinct,
+	resolveRoot,
+	waitForCondition,
+} from '@orkestrel/test'
 import { createLoopback, readMatrix } from '@orkestrel/test/server'
 import {
 	WEBSOCKET_CLOSE_NORMAL,
@@ -483,17 +482,6 @@ export const WEBSOCKET_SPOKEN: ReadonlyArray<
 	[/\bdestroy\b/iu, ['event', 'signal']],
 ])
 
-/** Builds the Cartesian product of named scalar catalogs into flat `MatrixSubject` records. */
-export function buildMatrixSubjects(
-	axes: Readonly<Record<string, readonly MatrixValue[]>>,
-): readonly MatrixSubject[] {
-	return Object.entries(axes).reduce<readonly MatrixSubject[]>(
-		(rows, [key, values]) =>
-			rows.flatMap((row) => values.map((value) => ({ ...row, [key]: value }))),
-		[{}],
-	)
-}
-
 /** Reads and parses the tracked `websocket` Markdown matrix fixture. */
 export function readWebSocketMatrix(): Matrix {
 	return readMatrix(MATRIX_DIRECTORY, 'websocket')
@@ -808,111 +796,6 @@ export async function collectWebSocketCases(): Promise<readonly MatrixCase[]> {
 		cases.push(await driveWebSocketCase(subject))
 	}
 	return filterMatrixDistinct(cases)
-}
-
-/** Clones a `Matrix` with selected fields replaced for planted negative controls. */
-export function cloneMatrix(
-	matrix: Matrix,
-	overrides?: Partial<Pick<Matrix, 'question' | 'reading' | 'axes' | 'rows' | 'findings'>>,
-): Matrix {
-	return {
-		...matrix,
-		...overrides,
-	}
-}
-
-/** Returns a cloned `Matrix` with the named row removed. */
-export function dropMatrixRow(matrix: Matrix, id: string): Matrix {
-	return cloneMatrix(matrix, {
-		rows: matrix.rows.filter((row) => row.id !== id),
-	})
-}
-
-/** Replaces a specific row in a cloned `Matrix` using a row transform callback. */
-export function mapMatrixRow(
-	matrix: Matrix,
-	id: string,
-	transform: (row: MatrixRow) => MatrixRow,
-): Matrix {
-	return cloneMatrix(matrix, {
-		rows: matrix.rows.map((row) => (row.id === id ? transform(row) : row)),
-	})
-}
-
-/** Appends a conflicting duplicate row for `id` with a changed outcome value. */
-export function appendMatrixConflict(
-	matrix: Matrix,
-	id: string,
-	outcomeKey: string,
-	value: MatrixValue,
-): Matrix {
-	const base = matrix.rows.find((row) => row.id === id)
-	if (base === undefined) throw new Error(`Missing matrix row: ${id}`)
-	const duplicate: MatrixRow = {
-		...base,
-		id: `${matrix.scope}-999`,
-		outcomes: base.outcomes.map((outcome) =>
-			outcome.key === outcomeKey ? { key: outcome.key, value } : outcome,
-		),
-	}
-	return cloneMatrix(matrix, { rows: [...matrix.rows, duplicate] })
-}
-
-/** Marks an existing row as `owed` under `unit` with an optional `today` value. */
-export function replaceMatrixOwed(
-	matrix: Matrix,
-	id: string,
-	unit: string,
-	today?: MatrixValue,
-): Matrix {
-	return mapMatrixRow(matrix, id, (row) => ({
-		...row,
-		state: 'owed',
-		unit,
-		...(today === undefined ? {} : { today }),
-	}))
-}
-
-/** Removes an outcome key from a row so `scanMatrixSilent` detects the gap. */
-export function replaceMatrixSilent(matrix: Matrix, id: string, outcomeKey: string): Matrix {
-	return mapMatrixRow(matrix, id, (row) => ({
-		...row,
-		outcomes: row.outcomes.filter((outcome) => outcome.key !== outcomeKey),
-	}))
-}
-
-/** Adds an unreached condition check to a row so `scanMatrixIdle` detects the dead row. */
-export function replaceMatrixIdle(
-	matrix: Matrix,
-	id: string,
-	field: string,
-	value: MatrixValue,
-): Matrix {
-	return mapMatrixRow(matrix, id, (row) => ({
-		...row,
-		checks: [
-			...row.checks.filter((check) => check.field !== field),
-			{ field, comparison: 'equals', value },
-		],
-	}))
-}
-
-/** Replaces a row's `why` prose so `scanMatrixSpoken` detects ungrounded concepts. */
-export function replaceMatrixSpoken(matrix: Matrix, id: string, why: string): Matrix {
-	return mapMatrixRow(matrix, id, (row) => ({
-		...row,
-		why,
-	}))
-}
-
-/** Overrides the target `to` state on a row so `scanMatrixTransitions` detects illegal exits. */
-export function replaceMatrixTarget(matrix: Matrix, id: string, targetState: MatrixValue): Matrix {
-	return mapMatrixRow(matrix, id, (row) => ({
-		...row,
-		outcomes: row.outcomes.map((outcome) =>
-			outcome.key === 'to' ? { key: 'to', value: targetState } : outcome,
-		),
-	}))
 }
 
 /** Creates a fresh `WebSocketScenarioContext` for sequential `StateScenario` runs. */
