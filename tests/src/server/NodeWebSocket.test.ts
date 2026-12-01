@@ -182,7 +182,7 @@ describe('NodeWebSocket — receiving', () => {
 		ws.destroy()
 	})
 
-	it('handles two frames arriving in one chunk', async () => {
+	it('decodes two frames arriving in one chunk', async () => {
 		const [server, client] = duplexPair()
 		const messages: string[] = []
 		const ws = createNodeWebSocket({
@@ -205,7 +205,7 @@ describe('NodeWebSocket — receiving', () => {
 })
 
 describe('NodeWebSocket — sending', () => {
-	it('send writes an UNMASKED text frame the client decodes', async () => {
+	it('writes an unmasked text frame the client decodes', async () => {
 		const [server, client] = duplexPair()
 		const { frames } = readClientFrames(client)
 		const ws = createNodeWebSocket({ socket: server, key: CLIENT_KEY })
@@ -272,7 +272,7 @@ describe('NodeWebSocket — ping / pong', () => {
 })
 
 describe('NodeWebSocket — close', () => {
-	it('a client close frame ends the socket with the echoed close handshake and a close event', async () => {
+	it('ends the socket with the echoed close handshake and a close event on a client close frame', async () => {
 		const [server, client] = duplexPair()
 		const { frames } = readClientFrames(client)
 		const closes: Array<{ code: number | undefined; reason: string | undefined }> = []
@@ -296,7 +296,7 @@ describe('NodeWebSocket — close', () => {
 		expect(closes).toEqual([{ code: WEBSOCKET_CLOSE_NORMAL, reason: 'bye' }])
 	})
 
-	it('close() writes a close frame carrying the code and reason', async () => {
+	it('writes a close frame carrying the code and reason', async () => {
 		const [server, client] = duplexPair()
 		const { frames } = readClientFrames(client)
 		const ws = createNodeWebSocket({ socket: server, key: CLIENT_KEY })
@@ -312,7 +312,7 @@ describe('NodeWebSocket — close', () => {
 		ws.destroy()
 	})
 
-	it('destroy is idempotent and leaves the socket closed', async () => {
+	it('remains idempotent and leaves the socket closed on destroy', async () => {
 		const [server] = duplexPair()
 		const ws = createNodeWebSocket({ socket: server, key: CLIENT_KEY })
 		await flushSocket()
@@ -400,7 +400,7 @@ describe('NodeWebSocket — observer-error isolation', () => {
 // frames are encoded `{ masked: true }` per RFC 6455 §5.3 UNLESS the test IS the
 // unmasked-breach case itself.
 describe('NodeWebSocket — breach matrix', () => {
-	it('an unmasked client frame closes with 1002 (protocol error)', async () => {
+	it('closes with 1002 (protocol error) on an unmasked client frame', async () => {
 		const [server, client] = duplexPair()
 		const { frames } = readClientFrames(client)
 		const closes: Array<number | undefined> = []
@@ -422,7 +422,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		expect(close?.payload.readUInt16BE(0)).toBe(WEBSOCKET_CLOSE_PROTOCOL)
 	})
 
-	it('a frame with RSV bits set closes with 1002 (protocol error)', async () => {
+	it('closes with 1002 (protocol error) on a frame with RSV bits set', async () => {
 		const [server, client] = duplexPair()
 		const closes: Array<number | undefined> = []
 		const ws = createNodeWebSocket({
@@ -441,7 +441,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		expect(ws.readyState).toBe(3)
 	})
 
-	it('non-canonical extended lengths close with 1002 as soon as the prefix is complete', async () => {
+	it('closes with 1002 on non-canonical extended lengths as soon as the prefix is complete', async () => {
 		const nonMinimal16 = Buffer.from([0x81, 0xfe, 0, 1])
 		const nonMinimal64 = Buffer.alloc(10)
 		nonMinimal64.writeUInt8(0x81, 0)
@@ -470,7 +470,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		}
 	})
 
-	it('a control frame payload over 125 bytes closes with 1002 (protocol error)', async () => {
+	it('closes with 1002 (protocol error) on a control frame payload over 125 bytes', async () => {
 		const [server, client] = duplexPair()
 		const closes: Array<number | undefined> = []
 		const ws = createNodeWebSocket({
@@ -487,7 +487,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		expect(ws.readyState).toBe(3)
 	})
 
-	it('a fragmented control frame (FIN=0 on a ping) closes with 1002 (protocol error)', async () => {
+	it('closes with 1002 (protocol error) on a fragmented control frame (FIN=0 on a ping)', async () => {
 		const [server, client] = duplexPair()
 		const closes: Array<number | undefined> = []
 		const ws = createNodeWebSocket({
@@ -506,7 +506,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		expect(ws.readyState).toBe(3)
 	})
 
-	it('a continuation frame with no started message closes with 1002 (protocol error)', async () => {
+	it('closes with 1002 (protocol error) on a continuation frame with no started message', async () => {
 		const [server, client] = duplexPair()
 		const closes: Array<number | undefined> = []
 		const ws = createNodeWebSocket({
@@ -527,7 +527,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		expect(ws.readyState).toBe(3)
 	})
 
-	it('an additional data frame opened mid-message closes with 1002 (protocol error)', async () => {
+	it('closes with 1002 (protocol error) on an additional data frame opened mid-message', async () => {
 		const [server, client] = duplexPair()
 		const closes: Array<number | undefined> = []
 		const ws = createNodeWebSocket({
@@ -549,7 +549,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		expect(ws.readyState).toBe(3)
 	})
 
-	it('a reserved opcode closes with 1002 (protocol error)', async () => {
+	it('closes with 1002 (protocol error) on a reserved opcode', async () => {
 		const [server, client] = duplexPair()
 		const closes: Array<number | undefined> = []
 		const ws = createNodeWebSocket({
@@ -566,7 +566,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		expect(ws.readyState).toBe(3)
 	})
 
-	it('an inbound binary message closes with 1003 (unsupported data)', async () => {
+	it('closes with 1003 (unsupported data) on an inbound binary message', async () => {
 		const [server, client] = duplexPair()
 		const closes: Array<number | undefined> = []
 		const ws = createNodeWebSocket({
@@ -587,7 +587,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		expect(ws.readyState).toBe(3)
 	})
 
-	it('an invalid-UTF-8 text message closes with 1007 (invalid frame payload data)', async () => {
+	it('closes with 1007 (invalid frame payload data) on an invalid-UTF-8 text message', async () => {
 		const [server, client] = duplexPair()
 		const closes: Array<number | undefined> = []
 		const ws = createNodeWebSocket({
@@ -607,7 +607,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		expect(ws.readyState).toBe(3)
 	})
 
-	it('a 1-byte close payload closes with 1002 (protocol error)', async () => {
+	it('closes with 1002 (protocol error) on a 1-byte close payload', async () => {
 		const [server, client] = duplexPair()
 		const closes: Array<number | undefined> = []
 		const ws = createNodeWebSocket({
@@ -626,7 +626,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		expect(ws.readyState).toBe(3)
 	})
 
-	it('an invalid close code (1005) closes with 1002 (protocol error)', async () => {
+	it('closes with 1002 (protocol error) on an invalid close code (1005)', async () => {
 		const [server, client] = duplexPair()
 		const closes: Array<number | undefined> = []
 		const ws = createNodeWebSocket({
@@ -645,7 +645,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		expect(ws.readyState).toBe(3)
 	})
 
-	it('a single frame declaring a length over the payload cap closes with 1009 (message too big)', async () => {
+	it('closes with 1009 (message too big) on a single frame declaring a length over the payload cap', async () => {
 		const [server, client] = duplexPair()
 		const { frames } = readClientFrames(client)
 		const closes: Array<number | undefined> = []
@@ -698,7 +698,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		expect(ws.readyState).toBe(3)
 	})
 
-	it('a fragmented message whose reassembled total exceeds the payload cap closes with 1009 (message too big)', async () => {
+	it('closes with 1009 (message too big) on a fragmented message whose reassembled total exceeds the payload cap', async () => {
 		const [server, client] = duplexPair()
 		const closes: Array<number | undefined> = []
 		const ws = createNodeWebSocket({
@@ -729,7 +729,7 @@ describe('NodeWebSocket — breach matrix', () => {
 		expect(ws.readyState).toBe(3)
 	})
 
-	it('a close-handshake timeout auto-destroys the socket when the peer never echoes', async () => {
+	it('destroys the socket automatically on close-handshake timeout when the peer never echoes', async () => {
 		const [server] = duplexPair()
 		const closes: Array<number | undefined> = []
 		const ws = createNodeWebSocket({
@@ -756,7 +756,7 @@ describe('NodeWebSocket — breach matrix', () => {
 // whether the over-cap bytes arrive as ordinary `data` OR bundled as `options.head` (bytes
 // already read off the socket before the upgrade handler ran).
 describe('NodeWebSocket — head-replay cap parity', () => {
-	it('an over-cap frame delivered entirely through options.head closes 1009 without buffering the payload', async () => {
+	it('closes 1009 without buffering the payload on an over-cap frame delivered through options.head', async () => {
 		const [server] = duplexPair()
 		const closes: Array<number | undefined> = []
 		// A small injected payload cap makes the over-cap breach cheap to construct and
@@ -777,7 +777,7 @@ describe('NodeWebSocket — head-replay cap parity', () => {
 		expect(ws.readyState).toBe(3)
 	})
 
-	it('head bytes within the cap still decode through the shared ingest path', async () => {
+	it('decodes head bytes within the cap through the shared ingest path', async () => {
 		const [server] = duplexPair()
 		const messages: string[] = []
 		const head = encodeWebSocketFrame(WEBSOCKET_OPCODE_TEXT, 'from head', { masked: true })
@@ -798,7 +798,7 @@ describe('NodeWebSocket — head-replay cap parity', () => {
 // `@orkestrel/timeout`'s native AbortSignals, and never leaks an `abort` listener past
 // the socket's lifecycle.
 describe('NodeWebSocket — AbortSignal lifecycle', () => {
-	it('an abort mid-open tears the socket down: readyState CLOSED, close emitted, socket destroyed', async () => {
+	it('tears the socket down on abort mid-open with readyState CLOSED, close emitted, and socket destroyed', async () => {
 		const [server] = duplexPair()
 		const controller = new AbortController()
 		const closes: Array<number | undefined> = []
@@ -818,7 +818,7 @@ describe('NodeWebSocket — AbortSignal lifecycle', () => {
 		expect(server.destroyed).toBe(true)
 	})
 
-	it('an already-aborted signal tears the socket down immediately after construction', async () => {
+	it('tears the socket down immediately after construction on an already-aborted signal', async () => {
 		const [server] = duplexPair()
 		const controller = new AbortController()
 		controller.abort()
@@ -835,7 +835,7 @@ describe('NodeWebSocket — AbortSignal lifecycle', () => {
 		expect(server.destroyed).toBe(true)
 	})
 
-	it('a long-lived signal never accumulates abort listeners across closed sockets', async () => {
+	it('never accumulates abort listeners across closed sockets on a long-lived signal', async () => {
 		const controller = new AbortController()
 		for (const [index] of Array.from({ length: 5 }).entries()) {
 			const [server] = duplexPair()
@@ -856,7 +856,7 @@ describe('NodeWebSocket — AbortSignal lifecycle', () => {
 	// readyState CLOSED, all before the seam's \`if (aborted) destroy else addEventListener\`
 	// runs. Without the \`#readyState\` guard, the seam's else-branch would attach \`#onAbort\`
 	// to an already-dead socket — the exact leak this asserts against.
-	it('a complete CLOSE frame in options.head + a signal does not leak the abort listener onto the dead socket', async () => {
+	it('drops the abort listener when a complete CLOSE frame in options.head closes the socket', async () => {
 		const [server] = duplexPair()
 		const controller = new AbortController()
 		const payload = Buffer.alloc(2 + 3)
@@ -875,7 +875,7 @@ describe('NodeWebSocket — AbortSignal lifecycle', () => {
 		expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0)
 	})
 
-	it('an RFC violation in options.head + a signal does not leak the abort listener onto the dead socket', async () => {
+	it('drops the abort listener when an RFC violation in options.head closes the socket', async () => {
 		const [server] = duplexPair()
 		const controller = new AbortController()
 		// Unmasked frame — the server instance requires masked inbound frames (RFC 6455
@@ -1300,6 +1300,33 @@ describe('NodeWebSocket — stream reassembly and lifecycle', () => {
 		await flushSocket()
 
 		expect(frames.some((f) => f.opcode === WEBSOCKET_OPCODE_TEXT)).toBe(false)
+		ws.destroy()
+	})
+
+	it('skips auto-pong when a ping arrives while closing and emits ping without error', async () => {
+		const [server, client] = duplexPair()
+		const { frames } = readClientFrames(client)
+		const pinged = createRecorder<[]>()
+		const errors = createRecorder<[unknown]>()
+		const ws = createNodeWebSocket({
+			socket: server,
+			key: CLIENT_KEY,
+			timeout: 1000,
+			on: { ping: pinged.handler, error: errors.handler },
+		})
+		await flushSocket()
+
+		ws.close(WEBSOCKET_CLOSE_NORMAL, 'bye')
+		await flushSocket()
+		expect(ws.readyState).toBe(2)
+
+		client.write(encodeWebSocketFrame(WEBSOCKET_OPCODE_PING, Buffer.from('late'), { masked: true }))
+		await flushSocket()
+
+		expect(pinged.count).toBe(1)
+		expect(errors.count).toBe(0)
+		expect(frames.some((f) => f.opcode === WEBSOCKET_OPCODE_PONG)).toBe(false)
+		expect(ws.readyState).toBe(2)
 		ws.destroy()
 	})
 

@@ -50,7 +50,7 @@ await new GuideCommand({
 	const manifest = parseJSON(requireValue(files['package.json'], 'Missing inventory: package.json'))
 	if (!isRecord(manifest)) throw new Error('Invalid package manifest: package.json')
 
-	it('manifest lists at least one guide', () => {
+	it('lists at least one guide in the manifest', () => {
 		expect(report.input).toEqual([])
 		expect(rows.length).toBeGreaterThan(0)
 		expect(rows.map((row) => row.entry.spec)).toContain(GUIDE_SPEC)
@@ -76,79 +76,75 @@ await new GuideCommand({
 		expect(report.pitch).toEqual([])
 	})
 
-	for (const { entry, guide, source } of rows) {
-		describe(`${entry.concept}`, () => {
-			it('uses only listed fence languages', () => {
-				expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('extracts a non-empty documented surface', () => {
-				expect(guide.surface().length).toBeGreaterThan(0)
-			})
-			it('re-exports every direct declaration that is not named internal', () => {
-				const stranded = findMissingSymbols(source.exports(), source.surface())
-				expect(stranded.filter((key) => !INTERNAL.includes(key))).toEqual([])
-			})
-			it('names no symbol internal that the barrel already exports', () => {
-				const stranded = findMissingSymbols(source.exports(), source.surface())
-				expect(INTERNAL.filter((key) => !stranded.includes(key))).toEqual([])
-			})
-			it('re-exports only direct declarations', () => {
-				expect(findMissingSymbols(source.surface(), source.exports())).toEqual([])
-			})
-			it('documents every barrel export', () => {
-				expect(findMissingSymbols(source.surface(), guide.surface())).toEqual([])
-			})
-			it('documents only barrel exports', () => {
-				expect(findMissingSymbols(guide.surface(), source.surface())).toEqual([])
-			})
-
-			it('exposes no hidden module-scope declarations', () => {
-				expect(source.hidden().map(computeSymbolKey)).toEqual([])
-			})
-
-			it('documents a populated method group', () => {
-				expect(report.sections.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('keeps behavioral interfaces and implementing classes in parity', () => {
-				expect(report.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			// The equality gate: a `Summary` cell against its export's description paragraph, a
-			// titled fence against the `@example` of that title. `findDrift` owns the comparison
-			// and names both sides; converge the two sides through the native entry, never by
-			// weakening this assertion. `findDrift` pairs an example only where a title is
-			// present on both sides, so an untitled `@example` block is outside this case. Each
-			// collected line is the spec, the key, and each side's text or `absent` — the same
-			// worklist the native entry prints. Select source authority with `--to guide`, or
-			// guide authority with `--to source`.
-			it('keeps every compared summary and example equal to its source', () => {
-				expect(report.drift.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('documents an example for every Surface function', () => {
-				expect(report.examples.functions.filter((finding) => finding.spec === entry.spec)).toEqual(
-					[],
-				)
-			})
-
-			it('documents an example for every method', () => {
-				expect(report.examples.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('imports only real exports in every ```ts fence', () => {
-				expect(report.imports.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('resolves every relative link', () => {
-				expect(report.links.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-			it('links only to test files that exist', () => {
-				expect(report.tests.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
+	describe.for(rows)('$entry.concept', ({ entry, guide, source }) => {
+		it('uses only listed fence languages', () => {
+			expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
 		})
-	}
+
+		it('extracts a non-empty documented surface', () => {
+			expect(guide.surface().length).toBeGreaterThan(0)
+		})
+		it('re-exports every direct declaration that is not named internal', () => {
+			const stranded = findMissingSymbols(source.exports(), source.surface())
+			expect(stranded.filter((key) => !INTERNAL.includes(key))).toEqual([])
+		})
+		it('names no symbol internal that the barrel already exports', () => {
+			const stranded = findMissingSymbols(source.exports(), source.surface())
+			expect(INTERNAL.filter((key) => !stranded.includes(key))).toEqual([])
+		})
+		it('re-exports only direct declarations', () => {
+			expect(findMissingSymbols(source.surface(), source.exports())).toEqual([])
+		})
+		it('documents every barrel export', () => {
+			expect(findMissingSymbols(source.surface(), guide.surface())).toEqual([])
+		})
+		it('documents only barrel exports', () => {
+			expect(findMissingSymbols(guide.surface(), source.surface())).toEqual([])
+		})
+
+		it('exposes no hidden module-scope declarations', () => {
+			expect(source.hidden().map(computeSymbolKey)).toEqual([])
+		})
+
+		it('documents a populated method group', () => {
+			expect(report.sections.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('keeps behavioral interfaces and implementing classes in parity', () => {
+			expect(report.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		// The equality gate: a `Summary` cell against its export's description paragraph, a
+		// titled fence against the `@example` of that title. `findDrift` owns the comparison
+		// and names both sides; converge the two sides through the native entry, never by
+		// weakening this assertion. `findDrift` pairs an example only where a title is
+		// present on both sides, so an untitled `@example` block is outside this case. Each
+		// collected line is the spec, the key, and each side's text or `absent` — the same
+		// worklist the native entry prints. Select source authority with `--to guide`, or
+		// guide authority with `--to source`.
+		it('keeps every compared summary and example equal to its source', () => {
+			expect(report.drift.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('documents an example for every Surface function', () => {
+			expect(report.examples.functions.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('documents an example for every method', () => {
+			expect(report.examples.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('imports only real exports in every ```ts fence', () => {
+			expect(report.imports.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('resolves every relative link', () => {
+			expect(report.links.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+		it('links only to test files that exist', () => {
+			expect(report.tests.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+	})
 
 	// The flagship fences of `guides/websocket.md`, transcribed and asserted on the values
 	// their comments claim. Name resolution is not a behavioural proof, so a fence documenting
@@ -163,7 +159,7 @@ await new GuideCommand({
 	const FENCE_KEY = 'dGhlIHNhbXBsZSBub25jZQ=='
 
 	describe('flagship fences', () => {
-		it('the Surface fence echoes a client text frame back as `echo: <text>`', async () => {
+		it('echoes a client text frame back as `echo: <text>` in the Surface fence', async () => {
 			const [server, client] = duplexPair()
 			const collector = readClientFrames(client)
 			const headers: Record<string, string | readonly string[] | undefined> = {
@@ -197,7 +193,7 @@ await new GuideCommand({
 			expect(closes).toEqual([1000])
 		})
 
-		it('the Patterns fence echoes from its construction hook and hands the same message to a second observer', async () => {
+		it('echoes from its construction hook and hands the same message to a second observer in the Patterns fence', async () => {
 			const [server, client] = duplexPair()
 			const collector = readClientFrames(client)
 			const observed = createRecorder<readonly [message: string]>()
@@ -222,7 +218,7 @@ await new GuideCommand({
 			ws.destroy()
 		})
 
-		it('the encoder fence writes a server frame unmasked and a client frame masked', () => {
+		it('writes a server frame unmasked and a client frame masked in the encoder fence', () => {
 			const unmasked = encodeWebSocketFrame(WEBSOCKET_OPCODE_TEXT, 'hello')
 			const masked = encodeWebSocketFrame(WEBSOCKET_OPCODE_TEXT, 'hello', { masked: true })
 
@@ -235,7 +231,7 @@ await new GuideCommand({
 			expect(masked.equals(unmasked)).toBe(false)
 		})
 
-		it('the accept-token fence returns the RFC 6455 §1.3 worked example', () => {
+		it('returns the RFC 6455 §1.3 worked example from the accept-token fence', () => {
 			expect(computeWebSocketAccept('dGhlIHNhbXBsZSBub25jZQ==')).toBe(
 				's3pPLMBiTxaQ9kYGzzhZRbK+xOo=',
 			)

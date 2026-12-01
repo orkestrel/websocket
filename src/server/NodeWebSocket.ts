@@ -319,7 +319,9 @@ export class NodeWebSocket implements NodeWebSocketInterface {
 				return
 			}
 			if (opcode === WEBSOCKET_OPCODE_PING) {
-				this.#write(WEBSOCKET_OPCODE_PONG, payload)
+				if (this.#readyState === WEBSOCKET_READY_OPEN) {
+					this.#write(WEBSOCKET_OPCODE_PONG, payload)
+				}
 				this.#emitter.emit('ping')
 				return
 			}
@@ -439,9 +441,9 @@ export class NodeWebSocket implements NodeWebSocketInterface {
 	}
 
 	// Write one frame to the socket — masked in client mode, unmasked in server mode.
-	// A destroyed socket silently drops the write (the lifecycle is already ending).
+	// A destroyed or half-closed socket silently drops the write (the lifecycle is already ending).
 	#write(opcode: number, payload: Buffer): void {
-		if (this.#socket.destroyed) return
+		if (this.#socket.destroyed || this.#socket.writableEnded) return
 		this.#socket.write(encodeWebSocketFrame(opcode, payload, { masked: this.#masked }))
 	}
 

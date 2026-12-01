@@ -10,13 +10,47 @@ import { encodeWebSocketFrame, WEBSOCKET_OPCODE_BINARY, WEBSOCKET_OPCODE_TEXT } 
 import { seededRandom } from '@orkestrel/contract'
 import { createRecorder, requireValue } from '@orkestrel/test'
 import {
+	WEBSOCKET_EVENTS,
+	WEBSOCKET_GUARDS,
+	WEBSOCKET_HEADS,
+	WEBSOCKET_MODES,
+	WEBSOCKET_OPTION_CHECKS,
+	WEBSOCKET_RUNTIME_EVENTS,
+	WEBSOCKET_SIGNALS,
+	WEBSOCKET_SPOKEN,
+	WEBSOCKET_STATES,
+	WEBSOCKET_SUBJECTS,
+	WEBSOCKET_SURFACES,
+	WEBSOCKET_TRANSITION_STATES,
+	WEBSOCKET_VARIANTS,
+	appendMatrixConflict,
+	assertWebSocketState,
+	buildClosePayload,
 	buildCorpus,
+	buildHeadBytes,
+	buildInboundWire,
+	buildMatrixSubjects,
+	buildWebSocketScenarios,
+	cloneMatrix,
+	collectWebSocketCases,
 	createEchoServer,
+	createWebSocketScenarioContext,
+	driveWebSocketCase,
+	dropMatrixRow,
 	duplexPair,
-	flushSocket,
 	encodeTestFrame,
+	flushSocket,
+	mapMatrixRow,
+	mapReadyStateToLabel,
 	randomBuffer,
 	readClientFrames,
+	readWebSocketMatrix,
+	replaceMatrixIdle,
+	replaceMatrixOwed,
+	replaceMatrixSilent,
+	replaceMatrixSpoken,
+	replaceMatrixTarget,
+	toFlatWebSocketSubject,
 } from './setupServer.js'
 import {
 	connect,
@@ -194,5 +228,164 @@ describe('createEchoServer', () => {
 
 		await fixture.destroy()
 		expect(fixture.sockets.size).toBe(0)
+	})
+})
+
+describe('websocket matrix helpers', () => {
+	it('reads the websocket decision matrix with zero parse findings', () => {
+		const matrix = readWebSocketMatrix()
+
+		expect(matrix.scope).toBe('websocket')
+		expect(matrix.findings).toEqual([])
+		expect(matrix.rows).toHaveLength(35)
+	})
+
+	it('builds Cartesian subjects, guard combinations, and subject populations', () => {
+		expect(buildMatrixSubjects({ a: [1, 2], b: ['x', 'y'] })).toEqual([
+			{ a: 1, b: 'x' },
+			{ a: 1, b: 'y' },
+			{ a: 2, b: 'x' },
+			{ a: 2, b: 'y' },
+		])
+		expect(WEBSOCKET_SURFACES).toHaveLength(2)
+		expect(WEBSOCKET_STATES).toHaveLength(4)
+		expect(WEBSOCKET_EVENTS).toHaveLength(9)
+		expect(WEBSOCKET_GUARDS).toHaveLength(WEBSOCKET_VARIANTS.length)
+		expect(WEBSOCKET_SUBJECTS).toHaveLength(
+			WEBSOCKET_MODES.length *
+				WEBSOCKET_OPTION_CHECKS.length *
+				WEBSOCKET_HEADS.length *
+				WEBSOCKET_SIGNALS.length +
+				WEBSOCKET_TRANSITION_STATES.length *
+					WEBSOCKET_RUNTIME_EVENTS.length *
+					WEBSOCKET_VARIANTS.length,
+		)
+		expect(WEBSOCKET_SPOKEN.length).toBeGreaterThan(0)
+	})
+
+	it('converts a WebSocketMatrixSubject and maps readyState values', () => {
+		expect(
+			toFlatWebSocketSubject({
+				surface: 'transition',
+				from: 'open',
+				mode: 'server',
+				optionCheck: 'valid',
+				head: 'absent',
+				signal: 'live',
+				event: 'send',
+				variant: 'normal',
+			}),
+		).toEqual({
+			surface: 'transition',
+			from: 'open',
+			mode: 'server',
+			optionCheck: 'valid',
+			head: 'absent',
+			signal: 'live',
+			event: 'send',
+			variant: 'normal',
+		})
+		expect(mapReadyStateToLabel(1)).toBe('open')
+		expect(mapReadyStateToLabel(2)).toBe('closing')
+		expect(mapReadyStateToLabel(3)).toBe('closed')
+	})
+
+	it('builds close payloads, upgrade head bytes, and inbound wire frames', () => {
+		const closePayload = buildClosePayload(1000, 'bye')
+		expect(closePayload.readUInt16BE(0)).toBe(1000)
+		expect(closePayload.subarray(2).toString('utf-8')).toBe('bye')
+		expect(buildHeadBytes('absent', 'server')).toBeUndefined()
+		expect(buildHeadBytes('text', 'server')).toBeInstanceOf(Buffer)
+		expect(buildHeadBytes('closeValid', 'client')).toBeInstanceOf(Buffer)
+		expect(buildHeadBytes('breach', 'client')).toBeInstanceOf(Buffer)
+		expect(buildInboundWire('normal')).toBeInstanceOf(Buffer)
+		expect(buildInboundWire('rsv').readUInt8(0) & 0x10).toBe(0x10)
+		expect(buildInboundWire('nonCanonical')).toEqual(Buffer.from([0x81, 0xfe, 0, 1]))
+	})
+
+	it('drives single NodeWebSocket cases and collects distinct matrix cases', async () => {
+		const constructed = await driveWebSocketCase({
+			surface: 'construct',
+			from: 'connecting',
+			mode: 'server',
+			optionCheck: 'valid',
+			head: 'absent',
+			signal: 'live',
+			event: 'construct',
+			variant: 'normal',
+		})
+		const transitioned = await driveWebSocketCase({
+			surface: 'transition',
+			from: 'open',
+			mode: 'server',
+			optionCheck: 'valid',
+			head: 'absent',
+			signal: 'live',
+			event: 'inbound',
+			variant: 'binary',
+		})
+		const cases = await collectWebSocketCases()
+
+		expect(constructed.observed).toEqual({
+			to: 'open',
+			handshake: 'written',
+			closeCode: 'none',
+			emitted: 'open',
+			errorCode: 'none',
+		})
+		expect(transitioned.observed).toEqual({
+			to: 'closed',
+			handshake: 'skipped',
+			closeCode: 1003,
+			emitted: 'close',
+			errorCode: 'none',
+		})
+		expect(cases).toHaveLength(392)
+	})
+
+	it('clones and mutates matrices without altering the source matrix', () => {
+		const matrix = readWebSocketMatrix()
+		const cloned = cloneMatrix(matrix, { question: 'Mutated question' })
+		const dropped = dropMatrixRow(matrix, 'websocket-1')
+		const mapped = mapMatrixRow(matrix, 'websocket-1', (row) => ({ ...row, why: 'Updated' }))
+		const conflicted = appendMatrixConflict(matrix, 'websocket-1', 'to', 'open')
+		const owed = replaceMatrixOwed(matrix, 'websocket-1', 'unit-a', 'refused')
+		const silent = replaceMatrixSilent(matrix, 'websocket-1', 'emitted')
+		const idle = replaceMatrixIdle(matrix, 'websocket-1', 'mode', 'unreachable')
+		const spoken = replaceMatrixSpoken(
+			matrix,
+			'websocket-1',
+			'Mentions timeout without checking it.',
+		)
+		const exited = replaceMatrixTarget(matrix, 'websocket-35', 'open')
+
+		expect(cloned.question).toBe('Mutated question')
+		expect(dropped.rows).toHaveLength(matrix.rows.length - 1)
+		expect(mapped.rows[0]?.why).toBe('Updated')
+		expect(conflicted.rows).toHaveLength(matrix.rows.length + 1)
+		expect(owed.rows[0]?.state).toBe('owed')
+		expect(owed.rows[0]?.unit).toBe('unit-a')
+		expect(owed.rows[0]?.today).toBe('refused')
+		expect(silent.rows[0]?.outcomes.some((outcome) => outcome.key === 'emitted')).toBe(false)
+		expect(idle.rows[0]?.checks.some((check) => check.value === 'unreachable')).toBe(true)
+		expect(spoken.rows[0]?.why).toContain('timeout')
+		expect(exited.rows.find((row) => row.id === 'websocket-35')?.outcomes[0]?.value).toBe('open')
+		expect(() => appendMatrixConflict(matrix, 'websocket-9999', 'to', 'open')).toThrow(
+			'Missing matrix row: websocket-9999',
+		)
+	})
+
+	it('creates scenario contexts, asserts state, and builds scenarios', async () => {
+		const context = createWebSocketScenarioContext()
+		const scenarios = buildWebSocketScenarios()
+
+		await flushSocket()
+		expect(() => assertWebSocketState(context, 'open')).not.toThrow()
+		expect(() => assertWebSocketState(context, 'closed')).toThrow(
+			'Expected WebSocket state closed, observed open',
+		)
+		context.ws.destroy()
+		expect(() => assertWebSocketState(context, 'closed')).not.toThrow()
+		expect(scenarios).toHaveLength(6)
 	})
 })

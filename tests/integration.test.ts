@@ -51,7 +51,7 @@ describe('WebSocket integration — live client roundtrip', () => {
 		await nextClose(socket)
 	})
 
-	it('client-initiated close resolves with code 1000 and wasClean true', async () => {
+	it('resolves a client-initiated close with code 1000 and wasClean true', async () => {
 		const socket = await connect(inject('wsUrl'))
 		const closed = nextClose(socket)
 		socket.close(1000, 'bye')
@@ -60,7 +60,7 @@ describe('WebSocket integration — live client roundtrip', () => {
 		expect(event.wasClean).toBe(true)
 	})
 
-	it('server-initiated close resolves with code 1000 and reason "done"', async () => {
+	it('resolves a server-initiated close with code 1000 and reason "done"', async () => {
 		const socket = await connect(inject('wsUrl'))
 		const closed = nextClose(socket)
 		socket.send(INTEGRATION_CLOSE_NORMAL_REQUEST)

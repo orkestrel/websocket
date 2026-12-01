@@ -134,7 +134,7 @@ describe('encode ↔ parse are inverses', () => {
 		}
 	})
 
-	it('a supplied mask makes a masked frame byte-deterministic', () => {
+	it('keeps a masked frame byte-deterministic when a mask is supplied', () => {
 		const a = encodeWebSocketFrame(WEBSOCKET_OPCODE_TEXT, HELLO, { masked: true, mask: MASK })
 		const b = encodeWebSocketFrame(WEBSOCKET_OPCODE_TEXT, HELLO, { masked: true, mask: MASK })
 		expect(a.equals(b)).toBe(true)
@@ -308,7 +308,7 @@ describe('codec properties — measurement and parsing agree', () => {
 })
 
 describe('codec properties — mask XOR is an involution', () => {
-	it('masking then unmasking with the same key recovers the original bytes', () => {
+	it('recovers the original bytes after masking and unmasking with the same key', () => {
 		const rng = seededRandom(6)
 		Array.from({ length: 100 }).forEach(() => {
 			const length = Math.floor(rng() * 200)

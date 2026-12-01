@@ -3,13 +3,34 @@
 // `tests/setup.ts` instead and reaches nothing under `node:*` or `@src/*`, so the
 // platform-WebSocket client side stays free of Node primitives.
 
-import type { NodeWebSocketInterface, WebSocketFrame } from '@src/server'
+import type {
+	Matrix,
+	MatrixCase,
+	MatrixRow,
+	MatrixSubject,
+	MatrixValue,
+	StateScenario,
+} from '@orkestrel/test'
+import type { NodeWebSocketInterface, WebSocketFrame, WebSocketReadyState } from '@src/server'
 import type { LoopbackInterface } from '@orkestrel/test/server'
 import type { Socket } from 'node:net'
 import { createServer } from 'node:http'
 import { Duplex, PassThrough } from 'node:stream'
-import { createLoopback } from '@orkestrel/test/server'
-import { createNodeWebSocket, encodeWebSocketFrame, parseWebSocketFrame } from '@src/server'
+import { captureError, filterMatrixDistinct, resolveRoot, waitForCondition } from '@orkestrel/test'
+import { createLoopback, readMatrix } from '@orkestrel/test/server'
+import {
+	WEBSOCKET_CLOSE_NORMAL,
+	WEBSOCKET_OPCODE_BINARY,
+	WEBSOCKET_OPCODE_CLOSE,
+	WEBSOCKET_OPCODE_CONTINUATION,
+	WEBSOCKET_OPCODE_PING,
+	WEBSOCKET_OPCODE_PONG,
+	WEBSOCKET_OPCODE_TEXT,
+	createNodeWebSocket,
+	encodeWebSocketFrame,
+	isWebSocketError,
+	parseWebSocketFrame,
+} from '@src/server'
 import {
 	INTEGRATION_CLOSE_CUSTOM_REQUEST,
 	INTEGRATION_CLOSE_NORMAL_REQUEST,
@@ -230,4 +251,864 @@ export async function createEchoServer(): Promise<EchoServerInterface> {
 		sockets.add(ws)
 	})
 	return new EchoServer(await createLoopback(server), sockets)
+}
+
+/** Names the entry phase modeled in `websocket.md`. */
+export type WebSocketMatrixSurface = 'construct' | 'transition'
+
+/** Names the observable lifecycle states of a `NodeWebSocket` in `websocket.md`. */
+export type WebSocketLifecycleState = 'connecting' | WebSocketTransitionState
+
+/** Names the runtime states evaluated in `scanMatrixTransitions`. */
+export type WebSocketTransitionState = 'open' | 'closing' | 'closed'
+
+/** Names the socket framing role in `websocket.md`. */
+export type WebSocketMode = 'server' | 'client'
+
+/** Names constructor option validity in `websocket.md`. */
+export type WebSocketOptionValidity = 'valid' | 'invalid'
+
+/** Names buffered `options.head` contents in `websocket.md`. */
+export type WebSocketHeadKind = 'absent' | 'text' | 'closeValid' | 'breach'
+
+/** Names `AbortSignal` state in `websocket.md`. */
+export type WebSocketSignalState = 'live' | 'aborted'
+
+/** Names the operations and socket triggers modeled in `websocket.md`. */
+export type WebSocketMatrixEvent =
+	| 'construct'
+	| 'send'
+	| 'ping'
+	| 'close'
+	| 'inbound'
+	| 'timeout'
+	| 'abort'
+	| 'socketError'
+	| 'destroy'
+
+/** Names the runtime transition events evaluated in `scanMatrixTransitions`. */
+export type WebSocketRuntimeEvent = Exclude<WebSocketMatrixEvent, 'construct'>
+
+/** Names the operation or inbound frame variant in `websocket.md`. */
+export type WebSocketMatrixVariant =
+	| 'normal'
+	| 'oversize'
+	| 'badCode'
+	| 'ping'
+	| 'pong'
+	| 'closeValid'
+	| 'closeInvalid'
+	| 'unmasked'
+	| 'rsv'
+	| 'nonCanonical'
+	| 'strayCont'
+	| 'reservedOp'
+	| 'binary'
+	| 'badUtf8'
+	| 'overCap'
+
+/** Represents one strongly typed subject evaluated against `tests/fixtures/matrices/websocket.md`. */
+export interface WebSocketMatrixSubject {
+	readonly surface: WebSocketMatrixSurface
+	readonly from: WebSocketLifecycleState
+	readonly mode: WebSocketMode
+	readonly optionCheck: WebSocketOptionValidity
+	readonly head: WebSocketHeadKind
+	readonly signal: WebSocketSignalState
+	readonly event: WebSocketMatrixEvent
+	readonly variant: WebSocketMatrixVariant
+}
+
+/** Holds the live `NodeWebSocket` and observations driven by a `StateScenario`. */
+export interface WebSocketScenarioContext {
+	readonly server: Duplex
+	readonly client: Duplex
+	readonly controller: AbortController
+	readonly collector: { readonly frames: readonly WebSocketFrame[] }
+	readonly events: string[]
+	readonly closes: Array<number | undefined>
+	readonly errors: unknown[]
+	readonly ws: NodeWebSocketInterface
+}
+
+/** Resolves the workspace root URL from this root setup module. */
+export const WORKSPACE_ROOT: URL = resolveRoot(import.meta)
+
+/** Resolves the matrix fixture directory URL anchored to the workspace root. */
+export const MATRIX_DIRECTORY: URL = new URL('tests/fixtures/matrices/', WORKSPACE_ROOT)
+
+/** Holds the canonical RFC 6455 §1.3 test `Sec-WebSocket-Key`. */
+export const WEBSOCKET_TEST_KEY = 'dGhlIHNhbXBsZSBub25jZQ=='
+
+/** Lists the declared entry surfaces in `websocket.md`. */
+export const WEBSOCKET_SURFACES: readonly WebSocketMatrixSurface[] = Object.freeze([
+	'construct',
+	'transition',
+])
+
+/** Lists the complete declared `readyState` labels including `connecting`. */
+export const WEBSOCKET_STATES: readonly WebSocketLifecycleState[] = Object.freeze([
+	'connecting',
+	'open',
+	'closing',
+	'closed',
+])
+
+/** Lists the runtime lifecycle states evaluated by `scanMatrixTransitions`. */
+export const WEBSOCKET_TRANSITION_STATES: readonly WebSocketTransitionState[] = Object.freeze([
+	'open',
+	'closing',
+	'closed',
+])
+
+/** Lists the declared framing modes. */
+export const WEBSOCKET_MODES: readonly WebSocketMode[] = Object.freeze(['server', 'client'])
+
+/** Lists the declared option-validity values. */
+export const WEBSOCKET_OPTION_CHECKS: readonly WebSocketOptionValidity[] = Object.freeze([
+	'valid',
+	'invalid',
+])
+
+/** Lists the declared `options.head` kinds. */
+export const WEBSOCKET_HEADS: readonly WebSocketHeadKind[] = Object.freeze([
+	'absent',
+	'text',
+	'closeValid',
+	'breach',
+])
+
+/** Lists the declared `AbortSignal` states. */
+export const WEBSOCKET_SIGNALS: readonly WebSocketSignalState[] = Object.freeze(['live', 'aborted'])
+
+/** Lists every declared matrix event including `construct`. */
+export const WEBSOCKET_EVENTS: readonly WebSocketMatrixEvent[] = Object.freeze([
+	'construct',
+	'send',
+	'ping',
+	'close',
+	'inbound',
+	'timeout',
+	'abort',
+	'socketError',
+	'destroy',
+])
+
+/** Lists runtime events evaluated by `scanMatrixTransitions`. */
+export const WEBSOCKET_RUNTIME_EVENTS: readonly WebSocketRuntimeEvent[] = Object.freeze([
+	'send',
+	'ping',
+	'close',
+	'inbound',
+	'timeout',
+	'abort',
+	'socketError',
+	'destroy',
+])
+
+/** Lists all declared operation and frame variants. */
+export const WEBSOCKET_VARIANTS: readonly WebSocketMatrixVariant[] = Object.freeze([
+	'normal',
+	'oversize',
+	'badCode',
+	'ping',
+	'pong',
+	'closeValid',
+	'closeInvalid',
+	'unmasked',
+	'rsv',
+	'nonCanonical',
+	'strayCont',
+	'reservedOp',
+	'binary',
+	'badUtf8',
+	'overCap',
+])
+
+/** Lists all guard combinations passed to `scanMatrixTransitions`. */
+export const WEBSOCKET_GUARDS: readonly MatrixSubject[] = Object.freeze(
+	buildMatrixSubjects({
+		surface: ['transition'],
+		variant: WEBSOCKET_VARIANTS,
+	}),
+)
+
+/** Lists all typed subjects across construction (32) and runtime transitions (360). */
+export const WEBSOCKET_SUBJECTS: readonly WebSocketMatrixSubject[] = Object.freeze([
+	...WEBSOCKET_MODES.flatMap((mode) =>
+		WEBSOCKET_OPTION_CHECKS.flatMap((optionCheck) =>
+			WEBSOCKET_HEADS.flatMap((head) =>
+				WEBSOCKET_SIGNALS.map((signal) => ({
+					surface: 'construct' as const,
+					from: 'connecting' as const,
+					mode,
+					optionCheck,
+					head,
+					signal,
+					event: 'construct' as const,
+					variant: 'normal' as const,
+				})),
+			),
+		),
+	),
+	...WEBSOCKET_TRANSITION_STATES.flatMap((from) =>
+		WEBSOCKET_RUNTIME_EVENTS.flatMap((event) =>
+			WEBSOCKET_VARIANTS.map((variant) => ({
+				surface: 'transition' as const,
+				from,
+				mode: 'server' as const,
+				optionCheck: 'valid' as const,
+				head: 'absent' as const,
+				signal: 'live' as const,
+				event,
+				variant,
+			})),
+		),
+	),
+])
+
+/** Lists concept words in `why` prose and the condition columns that ground each concept. */
+export const WEBSOCKET_SPOKEN: ReadonlyArray<
+	readonly [pattern: RegExp, fields: readonly string[]]
+> = Object.freeze([
+	[/\bserver\b/iu, ['mode']],
+	[/\bclient\b/iu, ['mode']],
+	[/\bhead\b/iu, ['head']],
+	[/\bsignal\b/iu, ['signal', 'event']],
+	[/\boversize\b/iu, ['variant']],
+	[/\bbadCode\b/iu, ['variant']],
+	[/\bcloseValid\b/iu, ['head', 'variant']],
+	[/\btimeout\b/iu, ['event']],
+	[/\bsocketError\b/iu, ['event']],
+	[/\bdestroy\b/iu, ['event', 'signal']],
+])
+
+/** Builds the Cartesian product of named scalar catalogs into flat `MatrixSubject` records. */
+export function buildMatrixSubjects(
+	axes: Readonly<Record<string, readonly MatrixValue[]>>,
+): readonly MatrixSubject[] {
+	return Object.entries(axes).reduce<readonly MatrixSubject[]>(
+		(rows, [key, values]) =>
+			rows.flatMap((row) => values.map((value) => ({ ...row, [key]: value }))),
+		[{}],
+	)
+}
+
+/** Reads and parses the tracked `websocket` Markdown matrix fixture. */
+export function readWebSocketMatrix(): Matrix {
+	return readMatrix(MATRIX_DIRECTORY, 'websocket')
+}
+
+/** Converts a typed `WebSocketMatrixSubject` into a flat `MatrixSubject` record. */
+export function toFlatWebSocketSubject(subject: WebSocketMatrixSubject): MatrixSubject {
+	return {
+		surface: subject.surface,
+		from: subject.from,
+		mode: subject.mode,
+		optionCheck: subject.optionCheck,
+		head: subject.head,
+		signal: subject.signal,
+		event: subject.event,
+		variant: subject.variant,
+	}
+}
+
+/** Maps a numeric `WebSocketReadyState` onto its matrix state label. */
+export function mapReadyStateToLabel(state: WebSocketReadyState): WebSocketTransitionState {
+	if (state === 1) return 'open'
+	if (state === 2) return 'closing'
+	return 'closed'
+}
+
+/** Builds a valid close payload buffer carrying a 2-byte big-endian close code. */
+export function buildClosePayload(code: number, reason?: string): Buffer {
+	const text = reason === undefined ? Buffer.alloc(0) : Buffer.from(reason, 'utf-8')
+	const payload = Buffer.alloc(2 + text.length)
+	payload.writeUInt16BE(code, 0)
+	text.copy(payload, 2)
+	return payload
+}
+
+/** Builds raw upgrade `head` bytes matching `WebSocketHeadKind` and framing `mode`. */
+export function buildHeadBytes(head: WebSocketHeadKind, mode: WebSocketMode): Buffer | undefined {
+	const masked = mode === 'server'
+	if (head === 'absent') return undefined
+	if (head === 'text') return encodeWebSocketFrame(WEBSOCKET_OPCODE_TEXT, 'hi', { masked })
+	if (head === 'closeValid') {
+		return encodeWebSocketFrame(WEBSOCKET_OPCODE_CLOSE, buildClosePayload(WEBSOCKET_CLOSE_NORMAL), {
+			masked,
+		})
+	}
+	return encodeWebSocketFrame(WEBSOCKET_OPCODE_TEXT, 'breach', { masked: !masked })
+}
+
+/** Builds inbound wire bytes matching `WebSocketMatrixVariant` for a server-mode socket. */
+export function buildInboundWire(variant: WebSocketMatrixVariant): Buffer {
+	if (variant === 'normal' || variant === 'oversize' || variant === 'badCode') {
+		return encodeWebSocketFrame(WEBSOCKET_OPCODE_TEXT, 'hello', { masked: true })
+	}
+	if (variant === 'ping') {
+		return encodeWebSocketFrame(WEBSOCKET_OPCODE_PING, Buffer.alloc(0), { masked: true })
+	}
+	if (variant === 'pong') {
+		return encodeWebSocketFrame(WEBSOCKET_OPCODE_PONG, Buffer.alloc(0), { masked: true })
+	}
+	if (variant === 'closeValid') {
+		return encodeWebSocketFrame(WEBSOCKET_OPCODE_CLOSE, buildClosePayload(WEBSOCKET_CLOSE_NORMAL), {
+			masked: true,
+		})
+	}
+	if (variant === 'closeInvalid') {
+		return encodeWebSocketFrame(WEBSOCKET_OPCODE_CLOSE, buildClosePayload(1005), { masked: true })
+	}
+	if (variant === 'unmasked') {
+		return encodeWebSocketFrame(WEBSOCKET_OPCODE_TEXT, 'unmasked')
+	}
+	if (variant === 'rsv') {
+		const wire = encodeWebSocketFrame(WEBSOCKET_OPCODE_TEXT, 'rsv', { masked: true })
+		wire.writeUInt8(wire.readUInt8(0) | 0x10, 0)
+		return wire
+	}
+	if (variant === 'nonCanonical') {
+		return Buffer.from([0x81, 0xfe, 0, 1])
+	}
+	if (variant === 'strayCont') {
+		return encodeWebSocketFrame(WEBSOCKET_OPCODE_CONTINUATION, 'stray', { masked: true })
+	}
+	if (variant === 'reservedOp') {
+		return encodeWebSocketFrame(0x03, 'reserved', { masked: true })
+	}
+	if (variant === 'binary') {
+		return encodeWebSocketFrame(WEBSOCKET_OPCODE_BINARY, Buffer.from([1, 2]), { masked: true })
+	}
+	if (variant === 'badUtf8') {
+		return encodeWebSocketFrame(WEBSOCKET_OPCODE_TEXT, Buffer.from([0xff, 0xfe]), { masked: true })
+	}
+	return encodeWebSocketFrame(WEBSOCKET_OPCODE_TEXT, Buffer.alloc(20, 0x61), { masked: true })
+}
+
+/** Drives one real `NodeWebSocket` instance for a `WebSocketMatrixSubject`. */
+export async function driveWebSocketCase(subject: WebSocketMatrixSubject): Promise<MatrixCase> {
+	if (subject.surface === 'construct') {
+		return driveConstructCase(subject)
+	}
+	return driveTransitionCase(subject)
+}
+
+async function driveConstructCase(subject: WebSocketMatrixSubject): Promise<MatrixCase> {
+	const [server, client] = duplexPair()
+	const chunks: Buffer[] = []
+	client.on('data', (chunk: Buffer) => chunks.push(chunk))
+	const controller = new AbortController()
+	if (subject.signal === 'aborted') controller.abort()
+
+	const emittedList: string[] = []
+	const closeCodes: Array<number | undefined> = []
+	const head = buildHeadBytes(subject.head, subject.mode)
+	const created = attemptConstructWebSocket(
+		server,
+		controller.signal,
+		subject,
+		head,
+		emittedList,
+		closeCodes,
+	)
+
+	if (!created.ok) {
+		server.destroy()
+		client.destroy()
+		return {
+			label: JSON.stringify(subject),
+			subject: toFlatWebSocketSubject(subject),
+			observed: {
+				to: 'closed',
+				handshake: 'skipped',
+				closeCode: 'none',
+				emitted: 'none',
+				errorCode: created.errorCode,
+			},
+		}
+	}
+
+	await flushSocket()
+	const text = Buffer.concat(chunks).toString('utf-8')
+	const handshake = text.startsWith('HTTP/1.1 101 Switching Protocols') ? 'written' : 'skipped'
+	const closeCode = closeCodes.at(-1)
+	const emitted = emittedList.includes('close')
+		? 'close'
+		: emittedList.includes('open')
+			? 'open'
+			: 'none'
+	const to = mapReadyStateToLabel(created.ws.readyState)
+	created.ws.destroy()
+	return {
+		label: JSON.stringify(subject),
+		subject: toFlatWebSocketSubject(subject),
+		observed: {
+			to,
+			handshake,
+			closeCode: closeCode === undefined ? 'none' : closeCode,
+			emitted,
+			errorCode: 'none',
+		},
+	}
+}
+
+function attemptConstructWebSocket(
+	server: Duplex,
+	signal: AbortSignal,
+	subject: WebSocketMatrixSubject,
+	head: Buffer | undefined,
+	emittedList: string[],
+	closeCodes: Array<number | undefined>,
+):
+	| { readonly ok: true; readonly ws: NodeWebSocketInterface }
+	| { readonly ok: false; readonly errorCode: string } {
+	try {
+		const ws = createNodeWebSocket({
+			socket: server,
+			...(subject.mode === 'server' ? { key: WEBSOCKET_TEST_KEY } : {}),
+			...(subject.optionCheck === 'invalid' ? { payload: -1 } : {}),
+			...(head === undefined ? {} : { head }),
+			signal,
+			on: {
+				open: () => emittedList.push('open'),
+				close: (code) => {
+					emittedList.push('close')
+					closeCodes.push(code)
+				},
+			},
+		})
+		return { ok: true, ws }
+	} catch (error) {
+		return { ok: false, errorCode: isWebSocketError(error) ? error.code : 'none' }
+	}
+}
+
+async function driveTransitionCase(subject: WebSocketMatrixSubject): Promise<MatrixCase> {
+	const [server, client] = duplexPair()
+	const controller = new AbortController()
+	const emittedList: string[] = []
+	const closeCodes: Array<number | undefined> = []
+	const ws = createNodeWebSocket({
+		socket: server,
+		key: WEBSOCKET_TEST_KEY,
+		payload: 10,
+		timeout: subject.event === 'timeout' ? 10 : 5_000,
+		signal: controller.signal,
+		on: {
+			message: () => emittedList.push('message'),
+			ping: () => emittedList.push('ping'),
+			pong: () => emittedList.push('pong'),
+			close: (code) => {
+				emittedList.push('close')
+				closeCodes.push(code)
+			},
+			error: () => emittedList.push('error'),
+		},
+	})
+	await flushSocket()
+
+	if (subject.from === 'closing') {
+		ws.close(WEBSOCKET_CLOSE_NORMAL, 'bye')
+		await flushSocket()
+	} else if (subject.from === 'closed') {
+		ws.destroy()
+		await flushSocket()
+	}
+
+	emittedList.length = 0
+	closeCodes.length = 0
+	const errorCode = await applyWebSocketMatrixEvent(ws, client, server, controller, subject)
+	const to = mapReadyStateToLabel(ws.readyState)
+	const emitted = emittedList.includes('error') ? 'error' : (emittedList.at(-1) ?? 'none')
+	const closeCode =
+		emittedList.includes('close') && closeCodes.at(-1) !== undefined ? closeCodes.at(-1) : undefined
+	ws.destroy()
+
+	return {
+		label: JSON.stringify(subject),
+		subject: toFlatWebSocketSubject(subject),
+		observed: {
+			to,
+			handshake: 'skipped',
+			closeCode: closeCode === undefined ? 'none' : closeCode,
+			emitted,
+			errorCode,
+		},
+	}
+}
+
+async function applyWebSocketMatrixEvent(
+	ws: NodeWebSocketInterface,
+	client: Duplex,
+	server: Duplex,
+	controller: AbortController,
+	subject: WebSocketMatrixSubject,
+): Promise<string> {
+	if (subject.event === 'send') {
+		ws.send('hi')
+		await flushSocket()
+		return 'none'
+	}
+	if (subject.event === 'ping') {
+		const thrown = captureError(() =>
+			ws.ping(subject.variant === 'oversize' ? 'a'.repeat(126) : 'hi'),
+		)
+		await flushSocket()
+		return isWebSocketError(thrown) ? thrown.code : 'none'
+	}
+	if (subject.event === 'close') {
+		const thrown = captureError(() => {
+			if (subject.variant === 'badCode') ws.close(1005)
+			else if (subject.variant === 'oversize') ws.close(WEBSOCKET_CLOSE_NORMAL, 'a'.repeat(124))
+			else ws.close(WEBSOCKET_CLOSE_NORMAL, 'bye')
+		})
+		await flushSocket()
+		return isWebSocketError(thrown) ? thrown.code : 'none'
+	}
+	if (subject.event === 'inbound') {
+		client.write(buildInboundWire(subject.variant))
+		await flushSocket()
+		return 'none'
+	}
+	if (subject.event === 'timeout') {
+		if (subject.from === 'closing') {
+			await waitForCondition(
+				'close-handshake timeout transitions to closed',
+				() => ws.readyState === 3,
+				{
+					budget: 1000,
+				},
+			)
+		} else {
+			await flushSocket()
+		}
+		return 'none'
+	}
+	if (subject.event === 'abort') {
+		controller.abort()
+		await flushSocket()
+		return 'none'
+	}
+	if (subject.event === 'socketError') {
+		server.emit('error', new Error('socket fault'))
+		await flushSocket()
+		return 'none'
+	}
+	ws.destroy()
+	await flushSocket()
+	return 'none'
+}
+
+/** Collects deduplicated real-`NodeWebSocket` `MatrixCase` observations across all subjects. */
+export async function collectWebSocketCases(): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+	for (const subject of WEBSOCKET_SUBJECTS) {
+		cases.push(await driveWebSocketCase(subject))
+	}
+	return filterMatrixDistinct(cases)
+}
+
+/** Clones a `Matrix` with selected fields replaced for planted negative controls. */
+export function cloneMatrix(
+	matrix: Matrix,
+	overrides?: Partial<Pick<Matrix, 'question' | 'reading' | 'axes' | 'rows' | 'findings'>>,
+): Matrix {
+	return {
+		...matrix,
+		...overrides,
+	}
+}
+
+/** Returns a cloned `Matrix` with the named row removed. */
+export function dropMatrixRow(matrix: Matrix, id: string): Matrix {
+	return cloneMatrix(matrix, {
+		rows: matrix.rows.filter((row) => row.id !== id),
+	})
+}
+
+/** Replaces a specific row in a cloned `Matrix` using a row transform callback. */
+export function mapMatrixRow(
+	matrix: Matrix,
+	id: string,
+	transform: (row: MatrixRow) => MatrixRow,
+): Matrix {
+	return cloneMatrix(matrix, {
+		rows: matrix.rows.map((row) => (row.id === id ? transform(row) : row)),
+	})
+}
+
+/** Appends a conflicting duplicate row for `id` with a changed outcome value. */
+export function appendMatrixConflict(
+	matrix: Matrix,
+	id: string,
+	outcomeKey: string,
+	value: MatrixValue,
+): Matrix {
+	const base = matrix.rows.find((row) => row.id === id)
+	if (base === undefined) throw new Error(`Missing matrix row: ${id}`)
+	const duplicate: MatrixRow = {
+		...base,
+		id: `${matrix.scope}-999`,
+		outcomes: base.outcomes.map((outcome) =>
+			outcome.key === outcomeKey ? { key: outcome.key, value } : outcome,
+		),
+	}
+	return cloneMatrix(matrix, { rows: [...matrix.rows, duplicate] })
+}
+
+/** Marks an existing row as `owed` under `unit` with an optional `today` value. */
+export function replaceMatrixOwed(
+	matrix: Matrix,
+	id: string,
+	unit: string,
+	today?: MatrixValue,
+): Matrix {
+	return mapMatrixRow(matrix, id, (row) => ({
+		...row,
+		state: 'owed',
+		unit,
+		...(today === undefined ? {} : { today }),
+	}))
+}
+
+/** Removes an outcome key from a row so `scanMatrixSilent` detects the gap. */
+export function replaceMatrixSilent(matrix: Matrix, id: string, outcomeKey: string): Matrix {
+	return mapMatrixRow(matrix, id, (row) => ({
+		...row,
+		outcomes: row.outcomes.filter((outcome) => outcome.key !== outcomeKey),
+	}))
+}
+
+/** Adds an unreached condition check to a row so `scanMatrixIdle` detects the dead row. */
+export function replaceMatrixIdle(
+	matrix: Matrix,
+	id: string,
+	field: string,
+	value: MatrixValue,
+): Matrix {
+	return mapMatrixRow(matrix, id, (row) => ({
+		...row,
+		checks: [
+			...row.checks.filter((check) => check.field !== field),
+			{ field, comparison: 'equals', value },
+		],
+	}))
+}
+
+/** Replaces a row's `why` prose so `scanMatrixSpoken` detects ungrounded concepts. */
+export function replaceMatrixSpoken(matrix: Matrix, id: string, why: string): Matrix {
+	return mapMatrixRow(matrix, id, (row) => ({
+		...row,
+		why,
+	}))
+}
+
+/** Overrides the target `to` state on a row so `scanMatrixTransitions` detects illegal exits. */
+export function replaceMatrixTarget(matrix: Matrix, id: string, targetState: MatrixValue): Matrix {
+	return mapMatrixRow(matrix, id, (row) => ({
+		...row,
+		outcomes: row.outcomes.map((outcome) =>
+			outcome.key === 'to' ? { key: 'to', value: targetState } : outcome,
+		),
+	}))
+}
+
+/** Creates a fresh `WebSocketScenarioContext` for sequential `StateScenario` runs. */
+export function createWebSocketScenarioContext(): WebSocketScenarioContext {
+	const [server, client] = duplexPair()
+	const controller = new AbortController()
+	const collector = readClientFrames(client)
+	const events: string[] = []
+	const closes: Array<number | undefined> = []
+	const errors: unknown[] = []
+	const ws = createNodeWebSocket({
+		socket: server,
+		key: WEBSOCKET_TEST_KEY,
+		payload: 10,
+		timeout: 15,
+		signal: controller.signal,
+		on: {
+			open: () => events.push('open'),
+			message: (text) => events.push(`message:${text}`),
+			ping: () => events.push('ping'),
+			pong: () => events.push('pong'),
+			close: (code) => {
+				events.push(`close:${String(code)}`)
+				closes.push(code)
+			},
+			error: (error) => {
+				events.push('error')
+				errors.push(error)
+			},
+		},
+	})
+	return { server, client, controller, collector, events, closes, errors, ws }
+}
+
+/** Asserts that `context.ws` matches `expectedState`, throwing with detail otherwise. */
+export function assertWebSocketState(
+	context: WebSocketScenarioContext,
+	expectedState: WebSocketTransitionState,
+): void {
+	const actual = mapReadyStateToLabel(context.ws.readyState)
+	if (actual !== expectedState) {
+		throw new Error(`Expected WebSocket state ${expectedState}, observed ${actual}`)
+	}
+}
+
+/** Builds typed `StateScenario` proofs covering `open`, `closing`, and `closed` transitions. */
+export function buildWebSocketScenarios(): ReadonlyArray<
+	StateScenario<WebSocketTransitionState, WebSocketRuntimeEvent, WebSocketScenarioContext>
+> {
+	return [
+		{
+			transition: {
+				name: 'open sends and receives text, ping, and pong while staying open',
+				from: 'open',
+				event: 'inbound',
+				to: 'open',
+			},
+			arrange: async (context, state) => {
+				await flushSocket()
+				assertWebSocketState(context, state)
+			},
+			act: async (context) => {
+				context.ws.send('hi')
+				context.client.write(buildInboundWire('normal'))
+				context.client.write(buildInboundWire('ping'))
+				context.client.write(buildInboundWire('pong'))
+				await flushSocket()
+			},
+			assert: (context, state) => {
+				assertWebSocketState(context, state)
+				if (
+					!context.events.includes('message:hello') ||
+					!context.events.includes('ping') ||
+					!context.events.includes('pong') ||
+					!context.collector.frames.some((frame) => frame.opcode === WEBSOCKET_OPCODE_PONG)
+				) {
+					throw new Error('Expected open socket to handle text, ping, and pong')
+				}
+				context.ws.destroy()
+			},
+		},
+		{
+			transition: {
+				name: 'open transitions to closing on valid close and finishes on peer close echo',
+				from: 'open',
+				event: 'close',
+				to: 'closing',
+			},
+			arrange: async (context, state) => {
+				await flushSocket()
+				assertWebSocketState(context, state)
+			},
+			act: async (context) => {
+				context.ws.close(WEBSOCKET_CLOSE_NORMAL, 'done')
+				await flushSocket()
+			},
+			assert: async (context, state) => {
+				assertWebSocketState(context, state)
+				context.client.write(buildInboundWire('closeValid'))
+				await flushSocket()
+				assertWebSocketState(context, 'closed')
+				if (context.closes.at(-1) !== WEBSOCKET_CLOSE_NORMAL) {
+					throw new Error('Expected close echo to finish with code 1000')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'open closes with 1009 when inbound frame exceeds payload cap',
+				from: 'open',
+				event: 'inbound',
+				to: 'closed',
+			},
+			arrange: async (context, state) => {
+				await flushSocket()
+				assertWebSocketState(context, state)
+			},
+			act: async (context) => {
+				context.client.write(buildInboundWire('overCap'))
+				await flushSocket()
+			},
+			assert: (context, state) => {
+				assertWebSocketState(context, state)
+				if (context.closes.at(-1) !== 1009) {
+					throw new Error('Expected overCap breach to close with code 1009')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'closing transitions to closed when close-handshake timeout elapses',
+				from: 'closing',
+				event: 'timeout',
+				to: 'closed',
+			},
+			arrange: async (context) => {
+				await flushSocket()
+				context.ws.close(WEBSOCKET_CLOSE_NORMAL, 'no-echo')
+				assertWebSocketState(context, 'closing')
+			},
+			act: async (context) => {
+				await waitForCondition(
+					'timeout transitions closing to closed',
+					() => context.ws.readyState === 3,
+					{
+						budget: 1000,
+					},
+				)
+			},
+			assert: (context, state) => {
+				assertWebSocketState(context, state)
+				if (context.closes.at(-1) !== WEBSOCKET_CLOSE_NORMAL) {
+					throw new Error('Expected timeout teardown to emit pending close code')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'open transitions to closed on abort signal cancellation',
+				from: 'open',
+				event: 'abort',
+				to: 'closed',
+			},
+			arrange: async (context, state) => {
+				await flushSocket()
+				assertWebSocketState(context, state)
+			},
+			act: async (context) => {
+				context.controller.abort()
+				await flushSocket()
+			},
+			assert: (context, state) => {
+				assertWebSocketState(context, state)
+			},
+		},
+		{
+			transition: {
+				name: 'closed ignores further send, close, and destroy calls',
+				from: 'closed',
+				event: 'destroy',
+				to: 'closed',
+			},
+			arrange: async (context) => {
+				await flushSocket()
+				context.ws.destroy()
+				assertWebSocketState(context, 'closed')
+			},
+			act: async (context) => {
+				context.ws.send('ignored')
+				context.ws.close(1000)
+				context.ws.destroy()
+				await flushSocket()
+			},
+			assert: (context, state) => {
+				assertWebSocketState(context, state)
+			},
+		},
+	]
 }
