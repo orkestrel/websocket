@@ -112,6 +112,7 @@ await new GuideCommand({
 
 		it('keeps behavioral interfaces and implementing classes in parity', () => {
 			expect(report.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
+			expect(report.declarations.filter((finding) => finding.spec === entry.spec)).toEqual([])
 		})
 
 		// The equality gate: a `Summary` cell against its export's description paragraph, a
