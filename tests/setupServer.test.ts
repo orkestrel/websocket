@@ -10,6 +10,8 @@ import { encodeWebSocketFrame, WEBSOCKET_OPCODE_BINARY, WEBSOCKET_OPCODE_TEXT } 
 import { seededRandom } from '@orkestrel/contract'
 import { createRecorder, requireValue } from '@orkestrel/test'
 import {
+	TLA_CASES,
+	TLA_FIXTURES_DIRECTORY,
 	WEBSOCKET_EVENTS,
 	WEBSOCKET_GUARDS,
 	WEBSOCKET_HEADS,
@@ -393,5 +395,14 @@ describe('websocket matrix helpers', () => {
 		context.ws.destroy()
 		expect(() => assertWebSocketState(context, 'closed')).not.toThrow()
 		expect(scenarios).toHaveLength(6)
+	})
+
+	it('exports frozen TLA_CASES and the fixture directory URL', () => {
+		expect(TLA_FIXTURES_DIRECTORY.protocol).toBe('file:')
+		expect(Object.isFrozen(TLA_CASES)).toBe(true)
+		expect(TLA_CASES.map((entry) => entry.name)).toEqual([
+			'closeHandshakeTimer',
+			'constructHeadAbort',
+		])
 	})
 })

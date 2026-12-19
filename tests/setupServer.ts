@@ -3,7 +3,7 @@
 // `tests/setup.ts` instead and reaches nothing under `node:*` or `@src/*`, so the
 // platform-WebSocket client side stays free of Node primitives.
 
-import type { Matrix, MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
+import type { Matrix, MatrixCase, MatrixSubject, StateScenario, TLACase } from '@orkestrel/test'
 import type { NodeWebSocketInterface, WebSocketFrame, WebSocketReadyState } from '@src/server'
 import type { LoopbackInterface } from '@orkestrel/test/server'
 import type { Socket } from 'node:net'
@@ -1059,3 +1059,72 @@ export function buildWebSocketScenarios(): ReadonlyArray<
 		},
 	]
 }
+
+/** Resolves the directory containing tracked TLA-ts specifications. */
+export const TLA_FIXTURES_DIRECTORY: URL = new URL('tests/fixtures/tla/', WORKSPACE_ROOT)
+
+/** Lists the bounded TLA-ts specifications and planted negative controls for `NodeWebSocket`. */
+export const TLA_CASES: readonly TLACase[] = Object.freeze([
+	Object.freeze({
+		name: 'closeHandshakeTimer',
+		subjects: Object.freeze(['src/server/NodeWebSocket.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'closeEmittedAtMostOnce',
+			'noTimerArmedAfterSocketDestroyed',
+			'noTimerArmedAfterClosed',
+			'closedIsTerminal',
+		]),
+		states: 256,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'closeEmittedAtMostOnce',
+				from: "export function peerCloseEcho(): void {\n\tif (state.readyState === 'closed') return",
+				to: 'export function peerCloseEcho(): void {',
+			}),
+			Object.freeze({
+				target: 'noTimerArmedAfterSocketDestroyed',
+				from: '\tif (!state.socketDestroyed) {\n\t\tstate.failTimerArmed = true\n\t}',
+				to: '\tstate.failTimerArmed = true',
+			}),
+			Object.freeze({
+				target: 'noTimerArmedAfterClosed',
+				from: "\tif (state.readyState === 'closing') {\n\t\tstate.closeTimerArmed = true\n\t}",
+				to: '\tstate.closeTimerArmed = true',
+			}),
+			Object.freeze({
+				target: 'closedIsTerminal',
+				from: "export function initiateClose(endMode: 'async' | 'syncClose'): void {\n\tif (state.readyState === 'closing' || state.readyState === 'closed') return",
+				to: "export function initiateClose(endMode: 'async' | 'syncClose'): void {\n\tif (state.readyState === 'closing') return",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'constructHeadAbort',
+		subjects: Object.freeze(['src/server/NodeWebSocket.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'noMessageAfterClose',
+			'noLeakedAbortListenerWhenClosed',
+			'abortedSignalClosesSocket',
+		]),
+		states: 256,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noMessageAfterClose',
+				from: "\tif (head === 'none') return\n\tif (state.readyState === 'closed') return",
+				to: "\tif (head === 'none') return",
+			}),
+			Object.freeze({
+				target: 'noLeakedAbortListenerWhenClosed',
+				from: "\tstate.phase = 'done'\n\tif (state.readyState === 'closed') return",
+				to: "\tstate.phase = 'done'",
+			}),
+			Object.freeze({
+				target: 'abortedSignalClosesSocket',
+				from: "\tif (signal === 'aborted') {\n\t\tstate.readyState = 'closed'\n\t\tstate.socketDestroyed = true\n\t}",
+				to: "\tif (signal === 'aborted') {\n\t\tstate.socketDestroyed = true\n\t}",
+			}),
+		]),
+	}),
+])
