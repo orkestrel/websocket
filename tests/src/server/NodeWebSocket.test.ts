@@ -21,9 +21,12 @@ import {
 import { seededRandom } from '@orkestrel/contract'
 import { captureError, createRecorder, requireValue, waitForDelay } from '@orkestrel/test'
 import {
+	createBackpressuredDuplex,
+	createSyncCloseDuplex,
 	duplexPair,
 	flushSocket,
 	encodeTestFrame,
+	measureLeakedTimeouts,
 	randomBuffer,
 	readClientFrames,
 } from '../../setupServer.js'
@@ -1500,5 +1503,84 @@ describe('NodeWebSocket — resource limits', () => {
 		expect(closes).toHaveLength(1)
 		expect(closes).toEqual([WEBSOCKET_CLOSE_PROTOCOL])
 		expect(ws.readyState).toBe(3) // closed
+	})
+})
+
+describe('NodeWebSocket — timer and head teardown guards', () => {
+	it('arms no fallback timer when a close listener destroys the socket during fail', async () => {
+		const server = createBackpressuredDuplex()
+		const holder: Array<ReturnType<typeof createNodeWebSocket>> = []
+
+		const leaked = await measureLeakedTimeouts(() => {
+			const ws = createNodeWebSocket({
+				socket: server,
+				key: CLIENT_KEY,
+				on: {
+					close: () => {
+						holder[0]?.destroy()
+					},
+				},
+			})
+			holder.push(ws)
+			server.emit('data', encodeWebSocketFrame(WEBSOCKET_OPCODE_TEXT, 'unmasked'))
+			expect(ws.readyState).toBe(3)
+		})
+
+		expect(server.destroyed).toBe(true)
+		expect(leaked).toBe(0)
+	})
+
+	it('arms no close timeout when end emits close synchronously before timer assignment', async () => {
+		const socket = createSyncCloseDuplex()
+		const holder: Array<ReturnType<typeof createNodeWebSocket>> = []
+
+		const leaked = await measureLeakedTimeouts(async () => {
+			const ws = createNodeWebSocket({
+				socket,
+				key: CLIENT_KEY,
+				timeout: 15,
+			})
+			holder.push(ws)
+			ws.close(WEBSOCKET_CLOSE_NORMAL)
+			await waitForDelay(50)
+		})
+
+		try {
+			expect(holder[0]?.readyState).toBe(3)
+			expect(socket.destroyed).toBe(false)
+			expect(holder[0]?.emitter.destroyed).toBe(false)
+			expect(leaked).toBe(0)
+		} finally {
+			holder[0]?.destroy()
+			socket.destroy()
+		}
+	})
+
+	it('skips buffered head ingest when an open listener closes the socket', () => {
+		const [server] = duplexPair()
+		const events: string[] = []
+		const head = encodeTestFrame(WEBSOCKET_OPCODE_TEXT, 'after-close', { masked: true })
+
+		const ws = createNodeWebSocket({
+			socket: server,
+			key: CLIENT_KEY,
+			head,
+			on: {
+				open: () => {
+					events.push('open')
+					server.emit('close')
+				},
+				close: () => {
+					events.push('close')
+				},
+				message: (text) => {
+					events.push(text)
+				},
+			},
+		})
+
+		expect(ws.readyState).toBe(3)
+		expect(events).toEqual(['open', 'close'])
+		ws.destroy()
 	})
 })

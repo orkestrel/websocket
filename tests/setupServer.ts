@@ -7,6 +7,7 @@ import type { Matrix, MatrixCase, MatrixSubject, StateScenario } from '@orkestre
 import type { NodeWebSocketInterface, WebSocketFrame, WebSocketReadyState } from '@src/server'
 import type { LoopbackInterface } from '@orkestrel/test/server'
 import type { Socket } from 'node:net'
+import { createHook } from 'node:async_hooks'
 import { createServer } from 'node:http'
 import { Duplex, PassThrough } from 'node:stream'
 import {
@@ -77,6 +78,69 @@ export function duplexPair(): readonly [Duplex, Duplex] {
 /** Waits for frame writes to propagate across a {@link duplexPair}. */
 export function flushSocket(): Promise<void> {
 	return new Promise((resolve) => setImmediate(() => setImmediate(resolve)))
+}
+
+class SyncCloseDuplex extends Duplex {
+	override _read(): void {}
+
+	override _write(
+		_chunk: Buffer,
+		_encoding: BufferEncoding,
+		callback: (error?: Error) => void,
+	): void {
+		callback()
+	}
+
+	override _final(callback: (error?: Error) => void): void {
+		this.emit('close')
+		callback()
+	}
+}
+
+/** Creates a real Duplex whose graceful end emits close synchronously without destroying itself. */
+export function createSyncCloseDuplex(): Duplex {
+	return new SyncCloseDuplex()
+}
+
+class BackpressuredDuplex extends Duplex {
+	override _read(): void {}
+
+	override _write(
+		_chunk: Buffer,
+		_encoding: BufferEncoding,
+		_callback: (error?: Error) => void,
+	): void {}
+}
+
+/** Creates a real Duplex whose writes stay in flight like a full peer send buffer. */
+export function createBackpressuredDuplex(): Duplex {
+	return new BackpressuredDuplex()
+}
+
+/**
+ * Counts active Node Timeout handles created during `action` that remain uncollected afterward.
+ *
+ * @param action - The synchronous or asynchronous operation to observe.
+ * @returns The count of Timeout async resources still active after propagation ticks.
+ */
+export async function measureLeakedTimeouts(action: () => void | Promise<void>): Promise<number> {
+	const active = new Set<number>()
+	const hook = createHook({
+		init: (asyncId, type) => {
+			if (type === 'Timeout') active.add(asyncId)
+		},
+		destroy: (asyncId) => {
+			active.delete(asyncId)
+		},
+	})
+	hook.enable()
+	try {
+		await action()
+		await flushSocket()
+		return active.size
+	} finally {
+		hook.disable()
+	}
 }
 
 /** Options for {@link encodeTestFrame}, adding explicit FIN control to the public encoder. */

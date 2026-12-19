@@ -253,8 +253,10 @@ export class NodeWebSocket implements NodeWebSocketInterface {
 		// End the writable side after the close frame; the peer's echo (or the socket
 		// `close`) drives the final state transition through `#finish`.
 		this.#socket.end()
-		this.#closeTimer = setTimeout(() => this.destroy(), this.#timeout)
-		this.#closeTimer.unref()
+		if (this.#readyState === WEBSOCKET_READY_CLOSING) {
+			this.#closeTimer = setTimeout(() => this.destroy(), this.#timeout)
+			this.#closeTimer.unref()
+		}
 	}
 
 	destroy(): void {
@@ -423,10 +425,12 @@ export class NodeWebSocket implements NodeWebSocketInterface {
 		this.#fragments = []
 		this.#fragmentBytes = 0
 		this.#finish()
-		this.#closeTimer = setTimeout(() => {
-			if (!this.#socket.destroyed) this.#socket.destroy()
-		}, WEBSOCKET_FAIL_TIMEOUT_MS)
-		this.#closeTimer.unref()
+		if (!this.#socket.destroyed) {
+			this.#closeTimer = setTimeout(() => {
+				if (!this.#socket.destroyed) this.#socket.destroy()
+			}, WEBSOCKET_FAIL_TIMEOUT_MS)
+			this.#closeTimer.unref()
+		}
 	}
 
 	// Drop only this wrapper's domain listeners and arm one durable terminal error sink.
@@ -509,6 +513,7 @@ export class NodeWebSocket implements NodeWebSocketInterface {
 	// preflights canonical encoding and the declared payload cap on each iteration, so
 	// every coalesced frame receives the same validation. Shared by `#handleData` and head replay.
 	#ingest(bytes: Buffer): void {
+		if (this.#readyState === WEBSOCKET_READY_CLOSED) return
 		this.#buffer = Buffer.concat([this.#buffer, bytes])
 		this.#drain()
 	}

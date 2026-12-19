@@ -30,13 +30,16 @@ import {
 	buildInboundWire,
 	buildWebSocketScenarios,
 	collectWebSocketCases,
+	createBackpressuredDuplex,
 	createEchoServer,
+	createSyncCloseDuplex,
 	createWebSocketScenarioContext,
 	driveWebSocketCase,
 	duplexPair,
 	encodeTestFrame,
 	flushSocket,
 	mapReadyStateToLabel,
+	measureLeakedTimeouts,
 	randomBuffer,
 	readClientFrames,
 	readWebSocketMatrix,
@@ -85,6 +88,57 @@ describe('flushSocket', () => {
 		await pending
 		expect(firstTick.count > 0).toBe(true)
 		expect(secondTick.count > 0).toBe(true)
+	})
+})
+
+describe('createSyncCloseDuplex', () => {
+	it('emits close synchronously during end without destroying the stream', () => {
+		const socket = createSyncCloseDuplex()
+		const events: string[] = []
+		socket.on('close', () => {
+			events.push('close')
+		})
+
+		socket.end()
+
+		expect(events).toEqual(['close'])
+		expect(socket.destroyed).toBe(false)
+		socket.destroy()
+	})
+})
+
+describe('createBackpressuredDuplex', () => {
+	it('keeps writes in flight so end waits until destruction', async () => {
+		const socket = createBackpressuredDuplex()
+		const finished = createRecorder<[]>()
+		socket.write(Buffer.from('pending'))
+		socket.end(finished.handler)
+		await flushSocket()
+
+		expect(finished.count).toBe(0)
+		socket.destroy()
+		await flushSocket()
+		expect(finished.count).toBe(0)
+		expect(socket.destroyed).toBe(true)
+	})
+})
+
+describe('measureLeakedTimeouts', () => {
+	it('reports zero for cleared timers and one for an unref timer left armed', async () => {
+		const cleared = await measureLeakedTimeouts(() => {
+			const handle = setTimeout(() => undefined, 60_000)
+			clearTimeout(handle)
+		})
+		const pending: Array<ReturnType<typeof setTimeout>> = []
+		const leaked = await measureLeakedTimeouts(() => {
+			const handle = setTimeout(() => undefined, 60_000)
+			handle.unref()
+			pending.push(handle)
+		})
+		for (const handle of pending) clearTimeout(handle)
+
+		expect(cleared).toBe(0)
+		expect(leaked).toBe(1)
 	})
 })
 
