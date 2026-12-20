@@ -7,7 +7,7 @@ import type { Matrix, MatrixCase, MatrixSubject, StateScenario, TLACase } from '
 import type { NodeWebSocketInterface, WebSocketFrame, WebSocketReadyState } from '@src/server'
 import type { LoopbackInterface } from '@orkestrel/test/server'
 import type { Socket } from 'node:net'
-import { createHook } from 'node:async_hooks'
+import { AsyncLocalStorage, createHook } from 'node:async_hooks'
 import { createServer } from 'node:http'
 import { Duplex, PassThrough } from 'node:stream'
 import {
@@ -118,16 +118,17 @@ export function createBackpressuredDuplex(): Duplex {
 }
 
 /**
- * Counts active Node Timeout handles created during `action` that remain uncollected afterward.
+ * Counts active Node Timeout handles created inside `action` and its async continuations that remain uncollected afterward.
  *
  * @param action - The synchronous or asynchronous operation to observe.
  * @returns The count of Timeout async resources still active after propagation ticks.
  */
 export async function measureLeakedTimeouts(action: () => void | Promise<void>): Promise<number> {
 	const active = new Set<number>()
+	const scope = new AsyncLocalStorage<boolean>()
 	const hook = createHook({
 		init: (asyncId, type) => {
-			if (type === 'Timeout') active.add(asyncId)
+			if (type === 'Timeout' && scope.getStore() === true) active.add(asyncId)
 		},
 		destroy: (asyncId) => {
 			active.delete(asyncId)
@@ -135,7 +136,7 @@ export async function measureLeakedTimeouts(action: () => void | Promise<void>):
 	})
 	hook.enable()
 	try {
-		await action()
+		await scope.run(true, action)
 		await flushSocket()
 		return active.size
 	} finally {

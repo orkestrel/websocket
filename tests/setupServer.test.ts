@@ -7,8 +7,9 @@
 
 import { describe, expect, it } from 'vitest'
 import { encodeWebSocketFrame, WEBSOCKET_OPCODE_BINARY, WEBSOCKET_OPCODE_TEXT } from '@src/server'
+import { AsyncResource } from 'node:async_hooks'
 import { seededRandom } from '@orkestrel/contract'
-import { createRecorder, requireValue } from '@orkestrel/test'
+import { createRecorder, requireValue, waitForDelay } from '@orkestrel/test'
 import {
 	TLA_CASES,
 	TLA_FIXTURES_DIRECTORY,
@@ -140,6 +141,38 @@ describe('measureLeakedTimeouts', () => {
 		for (const handle of pending) clearTimeout(handle)
 
 		expect(cleared).toBe(0)
+		expect(leaked).toBe(1)
+	})
+
+	it('reports zero for a Timeout created outside the action by an unrelated async resource', async () => {
+		const outside = new AsyncResource('outside-timer')
+		const pending: Array<ReturnType<typeof setTimeout>> = []
+		const leaked = await measureLeakedTimeouts(async () => {
+			setImmediate(() =>
+				outside.runInAsyncScope(() => {
+					const handle = setTimeout(() => undefined, 60_000)
+					handle.unref()
+					pending.push(handle)
+				}),
+			)
+			await flushSocket()
+		})
+		for (const handle of pending) clearTimeout(handle)
+
+		expect(pending).toHaveLength(1)
+		expect(leaked).toBe(0)
+	})
+
+	it('reports one for a Timeout created by an async continuation of the action', async () => {
+		const pending: Array<ReturnType<typeof setTimeout>> = []
+		const leaked = await measureLeakedTimeouts(async () => {
+			await waitForDelay(1)
+			const handle = setTimeout(() => undefined, 60_000)
+			handle.unref()
+			pending.push(handle)
+		})
+		for (const handle of pending) clearTimeout(handle)
+
 		expect(leaked).toBe(1)
 	})
 })
